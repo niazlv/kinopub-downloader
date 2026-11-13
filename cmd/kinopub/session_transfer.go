@@ -63,6 +63,11 @@ type sessionPayload struct {
 	AppTokenExpiresAt time.Time `json:"app_token_expires_at,omitempty"`
 	AppUserAgent      string    `json:"app_user_agent,omitempty"`
 	APIBase           string    `json:"api_base,omitempty"`
+	// AppPackage records which installed client the app session came from
+	// (com.kinopub or watch.kino), so the expiry advice on the destination
+	// machine names the right app to re-open. Optional: an older export omits
+	// it and the importer falls back to the original kino.pub client.
+	AppPackage string `json:"app_package,omitempty"`
 
 	AppClientID     string `json:"app_client_id,omitempty"`
 	AppClientSecret string `json:"app_client_secret,omitempty"`
@@ -90,6 +95,7 @@ func payloadFrom(creds credstore.Credentials, includeCookie bool) sessionPayload
 		AppTokenExpiresAt: creds.AppTokenExpiresAt,
 		AppUserAgent:      creds.AppUserAgent,
 		APIBase:           creds.APIBase,
+		AppPackage:        creds.AppPackage,
 		AppClientID:       creds.AppClientID,
 		AppClientSecret:   creds.AppClientSecret,
 	}
@@ -119,6 +125,9 @@ func applyPayload(creds *credstore.Credentials, s sessionPayload, now time.Time)
 		creds.AppUserAgent = s.AppUserAgent
 		creds.APIBase = s.APIBase
 		creds.AppTokenExpiresAt = s.AppTokenExpiresAt
+		// Which client the session came from travels too, so the destination's
+		// expiry advice names the right app (kino.pub vs Kino.Watch).
+		creds.AppPackage = s.AppPackage
 		// Provenance travels with the session: an imported phone session stays
 		// non-refreshable on the new machine too, or renewing it there would
 		// sign the phone out just the same.

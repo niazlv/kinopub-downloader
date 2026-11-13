@@ -52,6 +52,7 @@ func TestSessionExportRoundTrip(t *testing.T) {
 			AppTokenExpiresAt: time.Unix(1800003600, 0).UTC(),
 			AppUserAgent:      "kinopub-downloader",
 			APIBase:           "https://api.example/v1",
+			AppPackage:        "watch.kino",
 			AppClientID:       "android",
 			AppClientSecret:   "secret",
 		},
@@ -96,6 +97,22 @@ func TestImportedProvenanceKeepsRefreshRules(t *testing.T) {
 				t.Errorf("CanRefresh() = %v, want %v", got, tt.wantRefresh)
 			}
 		})
+	}
+}
+
+// Which client the app session came from must travel, so the destination
+// machine's expiry advice names the right app to re-open (kino.pub vs
+// Kino.Watch) instead of always saying kino.pub.
+func TestAppPackageTravels(t *testing.T) {
+	creds := credstore.Credentials{AppToken: "AT", AppPackage: "watch.kino"}
+	p := payloadFrom(creds, false)
+	if p.AppPackage != "watch.kino" {
+		t.Fatalf("payloadFrom lost AppPackage: %q", p.AppPackage)
+	}
+	var back credstore.Credentials
+	applyPayload(&back, p, time.Unix(1800000000, 0))
+	if back.AppPackage != "watch.kino" {
+		t.Errorf("applyPayload did not restore AppPackage: %q", back.AppPackage)
 	}
 }
 
