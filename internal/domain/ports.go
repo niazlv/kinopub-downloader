@@ -329,6 +329,10 @@ type PageEpisode struct {
 	Duration     int // seconds
 	Season       int
 	Episode      int
+	// AudioName and AudioLanguage name the audio muxed into the stream, when
+	// the source knows it (see MediaSource.AudioName).
+	AudioName     string
+	AudioLanguage string
 }
 
 // PageSeason is season metadata from the page.

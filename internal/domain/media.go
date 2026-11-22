@@ -18,6 +18,14 @@ type MediaSource struct {
 	Kind    MediaKind
 	URL     string
 	Quality string // declared quality for selection (Req 3.6)
+
+	// AudioName and AudioLanguage label the audio muxed into the stream when
+	// the playlist has no separate audio renditions to name it. A platform
+	// manifest knows which dubbing studio such a stream carries; the playlist
+	// does not, and the file would otherwise get an unnamed track tagged with
+	// whatever language the segments happen to claim.
+	AudioName     string
+	AudioLanguage string
 }
 
 // ResolvedMedia holds all tracks resolved for an episode's selected media source.

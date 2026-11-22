@@ -502,6 +502,7 @@ var mainFlagGroups = []flagGroup{
 	}},
 	{title: "What to download:", names: []string{
 		"F", "list-formats", "f", "format", "q", "quality", "seasons", "episodes", "audio", "subs", "subs-external", "subs-only",
+		"voice", "source",
 	}},
 	{title: "Interactive selection:", names: []string{
 		"i", "interactive", "video-menu", "audio-menu", "subs-menu",

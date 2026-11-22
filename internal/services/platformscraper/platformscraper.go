@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"sync"
@@ -52,6 +53,9 @@ type Scraper struct {
 	log      domain.Logger
 	seasons  domain.Selection
 	episodes domain.Selection
+	// voice and source go to the platform with every manifest request (see
+	// WithChoice); empty — the platform's default.
+	voice, source string
 }
 
 // Option configures the Scraper.
@@ -65,6 +69,17 @@ type Option func(*Scraper)
 // episode in the link, unless explicit --seasons/--episodes override them.
 func WithSelection(seasons, episodes domain.Selection) Option {
 	return func(s *Scraper) { s.seasons, s.episodes = seasons, episodes }
+}
+
+// WithChoice asks the platform for a dubbing studio (a key from its voice
+// list) and a source to prefer. On most platform sources each studio is a
+// separate stream, so the studio has to be chosen where the stream is
+// resolved: the manifest then points at that stream, and there is nothing
+// left for --audio to pick. An episode the studio is missing from comes in
+// whatever dubbing it has — the manifest names it — rather than failing the
+// season.
+func WithChoice(voice, source string) Option {
+	return func(s *Scraper) { s.voice, s.source = voice, source }
 }
 
 // New builds a Scraper on an HTTP client that already carries the platform
@@ -259,7 +274,7 @@ func (s *Scraper) manifests(ctx context.Context, api string, eps []titleEpisode)
 // manifest asks the platform for one episode's manifest and turns it into a
 // playlist entry.
 func (s *Scraper) manifest(ctx context.Context, api string, e titleEpisode) (domain.PageEpisode, error) {
-	body, err := s.get(ctx, api+"/episodes/"+strconv.FormatInt(e.ID, 10)+"/manifest")
+	body, err := s.get(ctx, s.manifestURL(api, e.ID))
 	if err != nil {
 		return domain.PageEpisode{}, fmt.Errorf("episode %d (s%02de%02d): %w", e.ID, e.SeasonNo, e.EpisodeNo, err)
 	}
@@ -273,16 +288,42 @@ func (s *Scraper) manifest(ctx context.Context, api string, e titleEpisode) (dom
 		domain.F("episode_id", e.ID),
 		domain.F("season", season),
 		domain.F("episode", episode),
+		domain.F("source", m.Source.ID),
+		domain.F("audios", len(m.Audios)),
 		domain.F("expires_at", m.ExpiresAt.Format(time.RFC3339)),
 	)
-	return domain.PageEpisode{
+	pe := domain.PageEpisode{
 		ManifestURL:  m.URL,
 		MediaID:      int(e.ID),
 		EpisodeTitle: e.Title,
 		Season:       season,
 		Episode:      episode,
 		Duration:     e.DurationSec,
-	}, nil
+	}
+	// One studio per stream: the platform names the audio muxed into it.
+	// Several tracks are renditions of the playlist, which names them itself.
+	if len(m.Audios) == 1 {
+		pe.AudioName = m.Audios[0].Title
+		pe.AudioLanguage = m.Audios[0].Language
+	}
+	return pe, nil
+}
+
+// manifestURL is the episode's manifest address, with the studio and the
+// source to prefer when the run asked for them.
+func (s *Scraper) manifestURL(api string, id int64) string {
+	u := api + "/episodes/" + strconv.FormatInt(id, 10) + "/manifest"
+	q := url.Values{}
+	if s.voice != "" {
+		q.Set("voice", s.voice)
+	}
+	if s.source != "" {
+		q.Set("source", s.source)
+	}
+	if len(q) > 0 {
+		u += "?" + q.Encode()
+	}
+	return u
 }
 
 // get performs one API request. Accept asks for JSON explicitly: to a browser

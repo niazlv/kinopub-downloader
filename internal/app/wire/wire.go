@@ -245,7 +245,8 @@ func Build(cfg *domain.RunConfig, o Options) (kinopub.Dependencies, func(), erro
 			// suffix (ApplyURLEpisodeRef), so the scraper asks the platform
 			// for exactly the episodes the run will download.
 			scraper = platformscraper.New(httpClient, logger,
-				platformscraper.WithSelection(cfg.SeasonSel, cfg.EpisodeSel))
+				platformscraper.WithSelection(cfg.SeasonSel, cfg.EpisodeSel),
+				platformscraper.WithChoice(cfg.PlatformVoice, cfg.PlatformSource))
 		}
 		hlsDl := hlsdownloader.New(httpClient, auth, logger,
 			hlsdownloader.WithConcurrency(cfg.MaxConcurrency),

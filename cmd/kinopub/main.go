@@ -123,6 +123,8 @@ func run() int {
 		subsMenu     bool
 		subsExtern   bool
 		subsOnly     bool
+		voice        string
+		sourcePref   string
 		videoMenu    bool
 		listFormats  bool
 		progressJSON bool
@@ -182,6 +184,8 @@ func run() int {
 	fs.BoolVar(&subsMenu, "subs-menu", false, "show an interactive subtitle-track picker before downloading (TTY only)")
 	fs.BoolVar(&subsExtern, "subs-external", false, "write subtitles as separate .srt files instead of muxing them into the container")
 	fs.BoolVar(&subsOnly, "subs-only", false, "download only subtitles as .srt files, skipping video and audio (page links only)")
+	fs.StringVar(&voice, "voice", "", "platform title links: dubbing studio to download, a key from the platform's voice list (e.g. anilibria); kino.pub links pick tracks with --audio")
+	fs.StringVar(&sourcePref, "source", "", "platform title links: source to prefer, by provider id (e.g. lordfilm); the platform falls back to others for episodes it lacks")
 	fs.BoolVar(&videoMenu, "video-menu", false, "show an interactive video-quality picker before downloading (TTY only)")
 	fs.BoolVar(&interactive, "interactive", false, "pick quality, then audio, then subtitles interactively (implies --video-menu --audio-menu --subs-menu)")
 	fs.BoolVar(&interactive, "i", false, "interactive mode (shorthand)")
@@ -553,6 +557,8 @@ func run() int {
 		SubsMenu:        subsMenu,
 		SubsExternal:    subsExtern,
 		SubtitlesOnly:   subsOnly,
+		PlatformVoice:   strings.TrimSpace(voice),
+		PlatformSource:  strings.TrimSpace(sourcePref),
 		VideoMenu:       videoMenu,
 		AppMode:         appMode,
 		AppToken:        appToken,

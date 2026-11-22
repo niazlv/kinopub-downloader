@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,6 +25,23 @@ import (
 type fakePlatform struct {
 	titleStatus int
 	manifestV   int
+	// audios — the manifest's track list; nil serves [].
+	audios []any
+	// queries, when set, records the query string of every manifest request.
+	queries *queryLog
+}
+
+// queryLog collects manifest query strings; manifests are fetched in
+// parallel, hence the lock.
+type queryLog struct {
+	mu  sync.Mutex
+	got []string
+}
+
+func (l *queryLog) add(q string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.got = append(l.got, q)
 }
 
 func (f fakePlatform) serve(t *testing.T) *httptest.Server {
@@ -54,15 +72,22 @@ func (f fakePlatform) serve(t *testing.T) *httptest.Server {
 	})
 	mux.HandleFunc("/api/v1/episodes/", func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/episodes/"), "/manifest")
+		if f.queries != nil {
+			f.queries.add(r.URL.RawQuery)
+		}
 		v := f.manifestV
 		if v == 0 {
 			v = 1
+		}
+		audios := f.audios
+		if audios == nil {
+			audios = []any{}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"v": v, "protocol": "HLS",
 			"url":       "https://media.example/stream/tkt_" + id + "/master.m3u8",
 			"expiresAt": time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
-			"audios":    []any{}, "subtitles": []any{}, "renditions": []any{},
+			"audios":    audios, "subtitles": []any{}, "renditions": []any{},
 			"select": map[string]any{"audios": []any{}, "subtitles": []any{}},
 		})
 	})

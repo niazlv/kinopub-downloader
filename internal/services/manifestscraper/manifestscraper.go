@@ -65,6 +65,14 @@ type Manifest struct {
 	Subtitles  []Track     `json:"subtitles"`
 	Renditions []Rendition `json:"renditions"`
 	Select     Selection   `json:"select"`
+	// Source — площадка, выдавшая поток (манифест по сессии; иначе пусто).
+	Source Source `json:"source"`
+}
+
+// Source — площадка платформы, выдавшая поток.
+type Source struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // ErrUnsupportedVersion возвращается, когда манифест новее утилиты.

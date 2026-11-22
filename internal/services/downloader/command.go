@@ -406,6 +406,17 @@ func BuildRemuxArgs(job domain.Job, localInput, tempPath string) []string {
 	return args
 }
 
+// muxedAudioLabel is the name and language the source gave the audio muxed
+// into the episode's stream, if any.
+func muxedAudioLabel(job domain.Job) (name, lang string) {
+	for _, src := range job.Episode.MediaSources {
+		if src.AudioName != "" || src.AudioLanguage != "" {
+			return src.AudioName, src.AudioLanguage
+		}
+	}
+	return "", ""
+}
+
 // BuildHLSMuxArgs constructs ffmpeg arguments to mux a downloaded HLS video
 // file together with separately-downloaded audio track files into the final
 // container. Each audio file is a separate input; -c copy avoids re-encoding.
@@ -484,6 +495,20 @@ func BuildHLSMuxArgs(job domain.Job, hls *domain.HLSDownloadResult, tempPath str
 		args = append(args, fmt.Sprintf("-metadata:s:a:%d", i), fmt.Sprintf("title=%s", labels[i]))
 		if a.Language != "" {
 			args = append(args, fmt.Sprintf("-metadata:s:a:%d", i), fmt.Sprintf("language=%s", ToISO6392(a.Language)))
+		}
+	}
+	// Audio muxed into the video: the playlist has no name for it, but the
+	// source may (a platform manifest names the studio the stream carries).
+	// Without it the track is unnamed and keeps whatever language the
+	// segments claim — "eng" on a Russian dub. ffmpeg ignores the specifier
+	// when the stream turns out to have no audio at all.
+	if len(hls.AudioTracks) == 0 {
+		name, lang := muxedAudioLabel(job)
+		if name != "" {
+			args = append(args, "-metadata:s:a:0", "title="+name)
+		}
+		if lang != "" {
+			args = append(args, "-metadata:s:a:0", "language="+ToISO6392(lang))
 		}
 	}
 

@@ -60,6 +60,16 @@ type RunConfig struct {
 	ListFormats     bool       // probe the first matching episode and report its renditions instead of downloading
 	FormatSpec      FormatSpec // -f: what to keep, by the ids and patterns -F prints; zero when not given
 
+	// PlatformVoice is the dubbing studio to download from a platform title
+	// link — a key from the platform's voice list — and PlatformSource the
+	// source (provider id) to prefer. Both go to the platform with every
+	// manifest request: on most of its sources each studio is a separate
+	// stream, so the choice has to be made where the stream is resolved, not
+	// by --audio afterwards. Empty means the platform's default. kino.pub
+	// links ignore them: there every studio is a track of one stream.
+	PlatformVoice  string
+	PlatformSource string
+
 	// Site is the origin the run targets, derived from InputURL so any mirror
 	// works, or set explicitly via --site when there is no URL to derive it
 	// from. The zero value means DefaultSiteHost.

@@ -1303,8 +1303,10 @@ func (e *engine) buildSeriesFromPlaylist(playlist *domain.PagePlaylist, cfg doma
 			Title:    pe.EpisodeTitle,
 			Duration: time.Duration(pe.Duration) * time.Second,
 			MediaSources: []domain.MediaSource{{
-				Kind: domain.MediaHLS,
-				URL:  pe.ManifestURL,
+				Kind:          domain.MediaHLS,
+				URL:           pe.ManifestURL,
+				AudioName:     pe.AudioName,
+				AudioLanguage: pe.AudioLanguage,
 			}},
 		}
 		seasonMap[pe.Season] = append(seasonMap[pe.Season], ep)

@@ -85,6 +85,8 @@ complete -c kinopub -n "not __fish_seen_subcommand_from $subcommands"      -l su
 complete -c kinopub -n "not __fish_seen_subcommand_from $subcommands"      -l subs-menu      -d "Show interactive subtitle-track picker"
 complete -c kinopub -n "not __fish_seen_subcommand_from $subcommands"      -l subs-external  -d "Write subtitles as separate .srt files"
 complete -c kinopub -n "not __fish_seen_subcommand_from $subcommands"      -l subs-only      -d "Download only subtitles, skipping video/audio"
+complete -c kinopub -n "not __fish_seen_subcommand_from $subcommands"      -l voice          -d "Platform links: dubbing studio key to download" -r
+complete -c kinopub -n "not __fish_seen_subcommand_from $subcommands"      -l source         -d "Platform links: source (provider id) to prefer" -r
 complete -c kinopub -n "not __fish_seen_subcommand_from $subcommands"      -l video-menu     -d "Show interactive video-quality picker"
 complete -c kinopub -n "not __fish_seen_subcommand_from $subcommands"      -l no-domain-rewrite -d "Do not rewrite former site domains to the current one"
 complete -c kinopub -n "not __fish_seen_subcommand_from $subcommands"      -l app            -d "Use the installed kino.pub or Kino.Watch app session (its API token)"
@@ -159,7 +161,7 @@ _kinopub_completion() {
         --verbosity -v --ffmpeg --log-file --container --force --seasons --episodes
         --dry-run -F --list-formats -f --format --cookie --user-agent --header --browser-cookies
         --feed-file --ffmpeg-args -x --no-chunked --audio --audio-menu \
-        --subs --subs-menu --subs-external --subs-only \\
+        --subs --subs-menu --subs-external --subs-only --voice --source \\
         --video-menu --no-domain-rewrite -i --interactive \
         --no-notify --notify \
         --app --app-token --app-base --app-codec --color --no-color --version"
