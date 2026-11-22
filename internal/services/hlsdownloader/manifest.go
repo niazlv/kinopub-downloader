@@ -178,9 +178,18 @@ func parseMasterPlaylist(r io.Reader, baseURL string) (*MasterPlaylist, error) {
 	result := &MasterPlaylist{}
 
 	var pendingVariant *Variant
+	// A source that has a single quality may answer the "master" URL with
+	// the media playlist itself: segments, no #EXT-X-STREAM-INF. Players
+	// accept that; for the downloader it is a master with one variant —
+	// the playlist at this very URL.
+	isMedia := false
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
+
+		if strings.HasPrefix(line, "#EXTINF:") || strings.HasPrefix(line, "#EXT-X-TARGETDURATION:") {
+			isMedia = true
+		}
 
 		if strings.HasPrefix(line, "#EXT-X-STREAM-INF:") {
 			attrs := line[len("#EXT-X-STREAM-INF:"):]
@@ -222,6 +231,10 @@ func parseMasterPlaylist(r io.Reader, baseURL string) (*MasterPlaylist, error) {
 
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("read master playlist: %w", err)
+	}
+
+	if len(result.Variants) == 0 && isMedia {
+		result.Variants = append(result.Variants, Variant{URL: baseURL})
 	}
 
 	return result, nil
