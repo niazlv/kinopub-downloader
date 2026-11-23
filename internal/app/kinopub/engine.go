@@ -639,12 +639,24 @@ func (e *engine) runHLS(ctx context.Context, cfg domain.RunConfig) (domain.RunRe
 	// a quality and report only the renditions belonging to that variant, so
 	// choosing afterwards could list tracks that the chosen variant does not
 	// carry.
-	cfg.Quality = e.resolveVideoQuality(ctx, cfg, selected, manifestMap)
+	//
+	// The probes read a master playlist, so they look at the first episode
+	// that has one: a progressive file (see attemptProgressiveEpisode) has no
+	// renditions to list, and its URL is not a playlist to parse.
+	playlists, files := splitProgressive(selected)
+	if len(files) > 0 {
+		log.Info("episodes come as one finished file each; quality and track selection do not apply to them",
+			domain.F("files", len(files)),
+			domain.F("first", files[0].Key.Label()),
+		)
+	}
 
-	pref := e.resolveAudioPreference(ctx, cfg, selected, manifestMap)
+	cfg.Quality = e.resolveVideoQuality(ctx, cfg, playlists, manifestMap)
+
+	pref := e.resolveAudioPreference(ctx, cfg, playlists, manifestMap)
 	e.deps.HLSDownloader.SetAudioPreference(pref)
 
-	subsPref := e.resolveSubtitlePreference(ctx, cfg, selected, manifestMap)
+	subsPref := e.resolveSubtitlePreference(ctx, cfg, playlists, manifestMap)
 	e.deps.HLSDownloader.SetSubtitlePreference(subsPref)
 
 	// 8. Start progress reporting.
@@ -695,7 +707,13 @@ func (e *engine) runHLS(ctx context.Context, cfg domain.RunConfig) (domain.RunRe
 		pe.attempts++
 		epLabel := pe.ep.Key.Label()
 
-		res, err := e.attemptHLSEpisode(ctx, cfg, series, pe.ep, pe.manifest, posterPath)
+		var res episodeOutcome
+		var err error
+		if src, ok := progressiveSource(pe.ep); ok {
+			res, err = e.attemptProgressiveEpisode(ctx, cfg, series, pe.ep, src, posterPath)
+		} else {
+			res, err = e.attemptHLSEpisode(ctx, cfg, series, pe.ep, pe.manifest, posterPath)
+		}
 		switch res {
 		case epSuccess:
 			succeeded++
@@ -1020,6 +1038,114 @@ func (e *engine) attemptHLSEpisode(
 	return epSuccess, nil
 }
 
+// progressiveSource returns the episode's progressive file, if that is how its
+// source serves it. A platform manifest marks such an episode (PROGRESSIVE):
+// the URL is one finished file behind the platform's gateway, not a playlist.
+func progressiveSource(ep domain.Episode) (domain.MediaSource, bool) {
+	for _, src := range ep.MediaSources {
+		if src.Kind == domain.MediaProgressive && src.URL != "" {
+			return src, true
+		}
+	}
+	return domain.MediaSource{}, false
+}
+
+// splitProgressive separates the episodes served as a playlist from those
+// served as one file, keeping the order of each.
+func splitProgressive(eps []domain.Episode) (playlists, files []domain.Episode) {
+	for _, ep := range eps {
+		if _, ok := progressiveSource(ep); ok {
+			files = append(files, ep)
+		} else {
+			playlists = append(playlists, ep)
+		}
+	}
+	return playlists, files
+}
+
+// attemptProgressiveEpisode downloads an episode its source serves as one
+// finished file, and is the progressive counterpart of attemptHLSEpisode: the
+// same output path and container, the same progress reporter, the same
+// outcome classification for the deferred-retry scheduler.
+//
+// The file goes through the downloader's progressive path — an HTTP download
+// with Range resume (the .raw.part survives a failed attempt, so the retry
+// continues where it stopped), then an ffmpeg stream-copy remux into the
+// run's container with the series metadata and the studio label the source
+// gave the muxed audio. Quality and track preferences do not apply: the file
+// carries one rendition and whatever audio the source baked into it.
+func (e *engine) attemptProgressiveEpisode(
+	ctx context.Context,
+	cfg domain.RunConfig,
+	series domain.Series,
+	ep domain.Episode,
+	src domain.MediaSource,
+	posterPath string,
+) (episodeOutcome, error) {
+	log := e.deps.Logger.Component("engine-hls")
+	epLabel := ep.Key.Label()
+
+	// --subs-only: a progressive file has no subtitle tracks to pick, the same
+	// outcome as a playlist without the asked-for subtitles — and the video
+	// must not be downloaded for nothing.
+	if cfg.SubtitlesOnly {
+		return epFatal, fmt.Errorf("%w: %s is a single file with no subtitle tracks", domain.ErrNoSubtitlesMatched, epLabel)
+	}
+
+	outPath, err := e.deps.OutputLayout.EpisodePath(cfg.OutputPath, series, ep)
+	if err != nil {
+		return epFatal, fmt.Errorf("output path: %w", err)
+	}
+	if err := e.deps.OutputLayout.EnsureDirs(outPath); err != nil {
+		return epFatal, fmt.Errorf("create directory: %w", err)
+	}
+
+	e.deps.ProgressReporter.EpisodeStarted(ep.Key)
+	log.Info("downloading single file",
+		domain.F("episode", epLabel),
+		domain.F("quality", src.Quality),
+		domain.F("audio", src.AudioName),
+	)
+
+	job := domain.Job{
+		Episode: ep,
+		Media: domain.ResolvedMedia{
+			Source: src,
+			// The track the stream carries, as the source names it. The
+			// chunked path copies every stream and labels this one from the
+			// source; the direct-ffmpeg fallback maps exactly the tracks listed
+			// here, so leaving it out would drop the audio there.
+			Audio:    []domain.AudioTrack{{Index: 0, Language: src.AudioLanguage, Studio: src.AudioName}},
+			Duration: ep.Duration,
+		},
+		OutPath:     outPath,
+		PosterPath:  posterPath,
+		SeriesTitle: series.Title,
+	}
+
+	if dlErr := e.deps.Downloader.Download(ctx, job, e.deps.ProgressReporter); dlErr != nil {
+		if ctx.Err() != nil || isTransientDownloadError(dlErr) {
+			return epRetryable, dlErr
+		}
+		return epFatal, dlErr
+	}
+
+	var fileSize int64
+	if info, statErr := os.Stat(outPath); statErr == nil {
+		fileSize = info.Size()
+	}
+	_ = e.deps.StateStore.MarkCompleted(ctx, domain.CompletedInfo{
+		Key:      ep.Key,
+		Path:     outPath,
+		Bytes:    fileSize,
+		Title:    ep.Title,
+		Quality:  src.Quality,
+		PageLink: ep.PageLink,
+		MediaURL: src.URL,
+	})
+	return epSuccess, nil
+}
+
 // transientErrorMarkers are substrings identifying recoverable network/CDN
 // failures: the connection or server hiccupped but is likely to recover, so
 // the episode should be retried later rather than abandoned.
@@ -1301,10 +1427,14 @@ func (e *engine) buildSeriesFromPlaylist(playlist *domain.PagePlaylist, cfg doma
 				Episode: pe.Episode,
 			},
 			Title:    pe.EpisodeTitle,
+			Quality:  pe.Quality,
 			Duration: time.Duration(pe.Duration) * time.Second,
 			MediaSources: []domain.MediaSource{{
-				Kind:          domain.MediaHLS,
+				// HLS (the zero Kind) for every page scraper; a platform
+				// manifest may hand out one progressive file instead.
+				Kind:          pe.Kind,
 				URL:           pe.ManifestURL,
+				Quality:       pe.Quality,
 				AudioName:     pe.AudioName,
 				AudioLanguage: pe.AudioLanguage,
 			}},
@@ -1463,7 +1593,16 @@ func (e *engine) listFormats(ctx context.Context, cfg domain.RunConfig, episodes
 	if len(episodes) == 0 {
 		return nil, fmt.Errorf("no episodes match the selection")
 	}
+	// A playlist is what has renditions to list; single files are described
+	// only when the selection has nothing else.
+	playlists, files := splitProgressive(episodes)
+	if len(playlists) == 0 && len(files) > 0 {
+		return progressiveListing(files[0], len(episodes)), nil
+	}
 	ep := episodes[0]
+	if len(playlists) > 0 {
+		ep = playlists[0]
+	}
 	var manifestURL string
 	for _, src := range ep.MediaSources {
 		if src.Kind == domain.MediaHLS && src.URL != "" {
@@ -1519,6 +1658,28 @@ func (e *engine) listFormats(ctx context.Context, cfg domain.RunConfig, episodes
 		}
 	}
 	return listing, nil
+}
+
+// progressiveListing describes an episode served as one finished file. There
+// is no playlist to probe and nothing to choose, so it reports what the source
+// declared — the file's quality and the studio muxed into it — the way a feed
+// listing reports a finished file.
+func progressiveListing(ep domain.Episode, matching int) *domain.FormatListing {
+	src, _ := progressiveSource(ep)
+	listing := &domain.FormatListing{
+		Episode:  ep.Key,
+		Title:    ep.Title,
+		Duration: ep.Duration,
+		Matching: matching,
+		Feed:     true,
+		// No Quality: it would be shown as a -f selector, and there is
+		// nothing to select between.
+		Video: []domain.VideoQualityInfo{{Height: qualityHeight(src.Quality)}},
+	}
+	if src.AudioName != "" || src.AudioLanguage != "" {
+		listing.Audio = []domain.AudioTrackInfo{{Name: src.AudioName, Language: src.AudioLanguage}}
+	}
+	return listing
 }
 
 // applyFormatSpec turns cfg.FormatSpec into cfg.Quality, cfg.AudioPref and

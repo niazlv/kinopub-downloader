@@ -395,6 +395,12 @@ func BuildRemuxArgs(job domain.Job, localInput, tempPath string) []string {
 	// Stream copy — no re-encoding.
 	args = append(args, "-c", "copy")
 
+	// A single file from a platform source carries the studio muxed in, and
+	// the manifest names it; label the track the way BuildHLSMuxArgs labels
+	// the muxed audio of a playlist without renditions. Feed files have no
+	// such label and keep their own track metadata.
+	args = appendMuxedAudioLabel(args, job)
+
 	// Determine output format from the final extension.
 	outFormat := outputFormat(tempPath)
 
@@ -403,6 +409,22 @@ func BuildRemuxArgs(job domain.Job, localInput, tempPath string) []string {
 	args = append(args, "-f", outFormat)
 	args = append(args, tempPath)
 
+	return args
+}
+
+// appendMuxedAudioLabel names the first audio stream after the label the
+// source gave the audio muxed into its stream (see muxedAudioLabel). The
+// language is set only when the source knows it: an unknown language (the
+// original audio) is left as the file tags it rather than guessed. ffmpeg
+// ignores the specifier when the output turns out to have no audio at all.
+func appendMuxedAudioLabel(args []string, job domain.Job) []string {
+	name, lang := muxedAudioLabel(job)
+	if name != "" {
+		args = append(args, "-metadata:s:a:0", "title="+name)
+	}
+	if lang != "" {
+		args = append(args, "-metadata:s:a:0", "language="+ToISO6392(lang))
+	}
 	return args
 }
 
@@ -503,13 +525,7 @@ func BuildHLSMuxArgs(job domain.Job, hls *domain.HLSDownloadResult, tempPath str
 	// segments claim — "eng" on a Russian dub. ffmpeg ignores the specifier
 	// when the stream turns out to have no audio at all.
 	if len(hls.AudioTracks) == 0 {
-		name, lang := muxedAudioLabel(job)
-		if name != "" {
-			args = append(args, "-metadata:s:a:0", "title="+name)
-		}
-		if lang != "" {
-			args = append(args, "-metadata:s:a:0", "language="+ToISO6392(lang))
-		}
+		args = appendMuxedAudioLabel(args, job)
 	}
 
 	// Subtitle metadata: labels and languages, deduplicated the same way, so a

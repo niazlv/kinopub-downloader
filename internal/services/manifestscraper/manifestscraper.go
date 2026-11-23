@@ -7,6 +7,12 @@
 // мультиплексирование, докачка) работает без единой правки, а в утилите не
 // появляется ветки «а вот если источник — платформа».
 //
+// Манифест бывает двух видов (protocol): HLS — мастер-плейлист, и
+// PROGRESSIVE — один готовый файл (MP4 площадок вроде Filmix или Sibnet),
+// который шлюз платформы отдаёт целиком с поддержкой Range. Второй вид
+// конвейер качает как файл, с докачкой, а не как плейлист: серия помечается
+// domain.MediaProgressive, и дальше это обычный прогрессивный источник.
+//
 // Авторизация площадки здесь не нужна и не используется: резолв уже сделан
 // платформой, а адреса ведут через её шлюз.
 package manifestscraper
@@ -73,6 +79,45 @@ type Manifest struct {
 type Source struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+}
+
+// Протоколы манифеста. Сравнение — без учёта регистра; пустой протокол
+// означает HLS: так манифест выглядел до появления PROGRESSIVE.
+const (
+	ProtocolHLS         = "HLS"
+	ProtocolProgressive = "PROGRESSIVE"
+)
+
+// Progressive сообщает, что url манифеста — один готовый файл, а не
+// плейлист.
+func (m *Manifest) Progressive() bool {
+	return strings.EqualFold(m.Protocol, ProtocolProgressive)
+}
+
+// PageEpisode — то, что о медиа серии говорит сам манифест: где поток, как
+// его забирать и как зовут вшитую в него озвучку. Номер, название и
+// длительность серии добавляет тот, кто знает о ней больше манифеста.
+func (m *Manifest) PageEpisode() domain.PageEpisode {
+	pe := domain.PageEpisode{
+		ManifestURL: m.URL,
+		Season:      m.Season,
+		Episode:     m.Episode,
+	}
+	if m.Progressive() {
+		pe.Kind = domain.MediaProgressive
+		// Качество у файла одно — то, что в него запекла площадка. Оно не
+		// выбор, а подпись: для -F и для журнала скачанного.
+		if len(m.Renditions) > 0 && m.Renditions[0].Height > 0 {
+			pe.Quality = fmt.Sprintf("%dp", m.Renditions[0].Height)
+		}
+	}
+	// One studio per stream: the platform names the audio muxed into it.
+	// Several tracks are renditions of the playlist, which names them itself.
+	if len(m.Audios) == 1 {
+		pe.AudioName = m.Audios[0].Title
+		pe.AudioLanguage = m.Audios[0].Language
+	}
+	return pe
 }
 
 // ErrUnsupportedVersion возвращается, когда манифест новее утилиты.
@@ -148,10 +193,10 @@ func Parse(body []byte) (*Manifest, error) {
 	if m.URL == "" {
 		return nil, errors.New("manifest has no media URL")
 	}
-	if p := strings.ToUpper(m.Protocol); p != "" && p != "HLS" {
-		// Конвейер здесь один — HLS. Промолчать и запустить его на чём-то
-		// другом значило бы упасть позже и невнятнее.
-		return nil, fmt.Errorf("unsupported protocol %q (only HLS)", m.Protocol)
+	if p := strings.ToUpper(m.Protocol); p != "" && p != ProtocolHLS && p != ProtocolProgressive {
+		// Промолчать и запустить конвейер на чём-то незнакомом (DASH, …)
+		// значило бы упасть позже и невнятнее.
+		return nil, fmt.Errorf("unsupported protocol %q (HLS or PROGRESSIVE)", m.Protocol)
 	}
 	if !m.ExpiresAt.IsZero() && time.Now().After(m.ExpiresAt) {
 		return nil, errors.New("link has expired — create a new one")
@@ -187,15 +232,12 @@ func (s *Scraper) ExtractAllSeasons(_ context.Context, _ string) (*domain.PagePl
 			domain.F("title", s.m.Title),
 			domain.F("season", s.m.Season),
 			domain.F("episode", s.m.Episode),
+			domain.F("protocol", s.m.Protocol),
 		)
 	}
 	return &domain.PagePlaylist{
-		Title: s.m.Title,
-		Episodes: []domain.PageEpisode{{
-			ManifestURL: s.m.URL,
-			Season:      s.m.Season,
-			Episode:     s.m.Episode,
-		}},
-		Seasons: []domain.PageSeason{{Season: s.m.Season, Count: 1}},
+		Title:    s.m.Title,
+		Episodes: []domain.PageEpisode{s.m.PageEpisode()},
+		Seasons:  []domain.PageSeason{{Season: s.m.Season, Count: 1}},
 	}, nil
 }

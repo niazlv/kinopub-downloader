@@ -158,6 +158,7 @@ func (d *Downloader) Download(ctx context.Context, job domain.Job, sink domain.P
 		rawPath := job.OutPath + ".raw"
 		_ = os.Remove(rawPath)
 		_ = os.Remove(rawPath + ".part")
+		removeSizeMarker(rawPath + ".part")
 	}
 	return nil
 }

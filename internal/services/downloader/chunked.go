@@ -16,10 +16,12 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/niazlv/kinopub-downloader/internal/domain"
+	"github.com/niazlv/kinopub-downloader/internal/lib/fsutil"
 )
 
 const (
@@ -92,8 +94,12 @@ func (c *ChunkedDownloader) Download(ctx context.Context, url string, outPath st
 
 	track := domain.TrackRef{Kind: domain.TrackVideo, Index: 0}
 
-	// 2. Check existing partial file.
+	// 2. Check existing partial file, and record which file it is a part of
+	// before writing to it, so the next attempt can tell.
 	offset := c.getPartialOffset(partPath, totalSize)
+	if err := writeSizeMarker(partPath, totalSize); err != nil {
+		return fmt.Errorf("record download size: %w", err)
+	}
 
 	// Already complete?
 	if offset >= totalSize && totalSize > 0 {
@@ -106,7 +112,11 @@ func (c *ChunkedDownloader) Download(ctx context.Context, url string, outPath st
 				byteSink.ByteProgress(key, totalSize, totalSize)
 			}
 		}
-		return os.Rename(partPath, outPath)
+		if err := os.Rename(partPath, outPath); err != nil {
+			return err
+		}
+		removeSizeMarker(partPath)
+		return nil
 	}
 
 	// Report initial progress if resuming.
@@ -219,6 +229,7 @@ func (c *ChunkedDownloader) Download(ctx context.Context, url string, outPath st
 	if err := os.Rename(partPath, outPath); err != nil {
 		return fmt.Errorf("rename part to final: %w", err)
 	}
+	removeSizeMarker(partPath)
 
 	c.logger.Info("download complete",
 		domain.F("episode", key.Label()),
@@ -422,7 +433,8 @@ func (g *stallGuard) stop() {
 }
 
 // getPartialOffset returns the size of an existing .part file, or 0 if none.
-// If the partial file is larger than totalSize, it's deleted and 0 is returned.
+// If the partial file is larger than totalSize, or its size marker says it
+// belongs to a file of another size, it's deleted and 0 is returned.
 func (c *ChunkedDownloader) getPartialOffset(partPath string, totalSize int64) int64 {
 	info, err := os.Stat(partPath)
 	if err != nil {
@@ -437,17 +449,83 @@ func (c *ChunkedDownloader) getPartialOffset(partPath string, totalSize int64) i
 		os.Remove(partPath)
 		return 0
 	}
+	if recorded, ok := readSizeMarker(partPath); ok && totalSize > 0 && recorded != totalSize {
+		// The URL now serves a different file: a platform hands out a new
+		// link per run and may resolve it to another dub or another source.
+		// Appending its tail to the old bytes would yield a corrupt video that
+		// still passes the size check.
+		c.logger.Warn("partial file belongs to a different file, starting fresh",
+			domain.F("partial_of", recorded),
+			domain.F("server_size", totalSize),
+		)
+		os.Remove(partPath)
+		return 0
+	}
 	return offset
 }
 
-// probeSize sends a HEAD request to determine the file size.
-// Returns 0 if size cannot be determined (download will still work but
-// without progress percentage).
+// sizeMarkerSuffix names the file next to a .part that records the total size
+// of the file being downloaded into it.
+const sizeMarkerSuffix = ".size"
+
+// readSizeMarker returns the total size recorded for partPath. A missing or
+// unreadable marker reports false: a .part left by an older build has none,
+// and is resumed on the size checks alone, as before.
+func readSizeMarker(partPath string) (int64, bool) {
+	b, err := os.ReadFile(partPath + sizeMarkerSuffix)
+	if err != nil {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+// writeSizeMarker records the total size of the file partPath is a part of.
+func writeSizeMarker(partPath string, totalSize int64) error {
+	return fsutil.AtomicWrite(partPath+sizeMarkerSuffix, []byte(strconv.FormatInt(totalSize, 10)), 0644)
+}
+
+// removeSizeMarker drops the marker once the .part is gone.
+func removeSizeMarker(partPath string) {
+	_ = os.Remove(partPath + sizeMarkerSuffix)
+}
+
+// probeSize determines the file size: from a HEAD request, or — when HEAD is
+// refused or states no length — from a one-byte ranged GET, whose
+// Content-Range carries the total. Returns 0 if the size cannot be determined.
+//
+// The second try exists because HEAD is not universal: the platform's gateway
+// routes the file for GET only and answers HEAD with 405, while serving Range
+// requests perfectly well — and Range is all this downloader needs.
 func (c *ChunkedDownloader) probeSize(ctx context.Context, url string) (int64, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(probeCtx, http.MethodHead, url, nil)
+	size, headErr := c.headSize(probeCtx, url)
+	if headErr == nil && size > 0 {
+		return size, nil
+	}
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
+
+	ranged, err := c.rangeSize(probeCtx, url)
+	switch {
+	case err == nil:
+		return ranged, nil
+	case headErr != nil:
+		return 0, fmt.Errorf("%v; ranged GET: %w", headErr, err)
+	default:
+		return 0, err
+	}
+}
+
+// headSize asks for the size with a HEAD request.
+func (c *ChunkedDownloader) headSize(ctx context.Context, url string) (int64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -472,6 +550,48 @@ func (c *ChunkedDownloader) probeSize(ctx context.Context, url string) (int64, e
 	}
 
 	return size, nil
+}
+
+// rangeSize asks for the first byte and reads the total from Content-Range
+// ("bytes 0-0/12345"). Only a 206 counts: a server that answers the range with
+// the whole body (200) cannot resume, and its body is closed unread rather
+// than downloaded here. An unknown total ("bytes 0-0/*") reports 0.
+func (c *ChunkedDownloader) rangeSize(ctx context.Context, url string) (int64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0, err
+	}
+	c.applyAuth(req)
+	req.Header.Set("Range", "bytes=0-0")
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	resp.Body.Close()
+
+	switch resp.StatusCode {
+	case http.StatusPartialContent:
+	case http.StatusOK:
+		return 0, nil
+	default:
+		return 0, fmt.Errorf("GET returned HTTP %d", resp.StatusCode)
+	}
+	return contentRangeTotal(resp.Header.Get("Content-Range")), nil
+}
+
+// contentRangeTotal parses the complete length out of a Content-Range header
+// ("bytes 0-0/12345" → 12345); 0 when it is absent or unknown ("*").
+func contentRangeTotal(h string) int64 {
+	_, total, ok := strings.Cut(h, "/")
+	if !ok {
+		return 0
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(total), 10, 64)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
 }
 
 // applyAuth sets authentication headers on the request.

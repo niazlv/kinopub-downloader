@@ -22,9 +22,11 @@ type FormatListing struct {
 	// Matching is how many episodes the selection covers. The listing describes
 	// the first; a series normally offers the same renditions for the rest.
 	Matching int
-	// Feed is set when the listing comes from a podcast feed. Its entries are
-	// finished files: -f picks a file by quality, and the audio and subtitle
-	// tracks shown are what the file contains, not choices.
+	// Feed is set when the listing describes finished files rather than a
+	// playlist's renditions: the entries of a podcast feed, or the one file a
+	// platform source serves (PROGRESSIVE). -f picks a file by quality, and
+	// the audio and subtitle tracks shown are what the file contains, not
+	// choices.
 	Feed bool
 
 	Video     []VideoQualityInfo

@@ -333,6 +333,14 @@ type PageEpisode struct {
 	// the source knows it (see MediaSource.AudioName).
 	AudioName     string
 	AudioLanguage string
+	// Kind says what ManifestURL points at. The zero value is an HLS master
+	// playlist, which is what every page scraper yields; a platform manifest
+	// may instead hand out one finished file (MediaProgressive), which the
+	// pipeline downloads whole, with resume, rather than as segments.
+	Kind MediaKind
+	// Quality is the declared quality of a progressive file ("480p"), when
+	// the source states it. It labels the file; there is nothing to choose.
+	Quality string
 }
 
 // PageSeason is season metadata from the page.

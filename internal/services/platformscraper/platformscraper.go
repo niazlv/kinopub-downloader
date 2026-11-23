@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package platformscraper feeds the HLS pipeline from a platform title page.
+// An episode whose manifest is one finished file (PROGRESSIVE) is marked as
+// such, and the pipeline downloads it as a file instead of a playlist.
 //
 // Платформа — сайт поверх контракта манифеста скачивания (см. manifestscraper):
 // резолв она делает сама и отдаёт медиа через свой шлюз. Её страница тайтла —
@@ -289,23 +291,18 @@ func (s *Scraper) manifest(ctx context.Context, api string, e titleEpisode) (dom
 		domain.F("season", season),
 		domain.F("episode", episode),
 		domain.F("source", m.Source.ID),
+		domain.F("protocol", m.Protocol),
 		domain.F("audios", len(m.Audios)),
 		domain.F("expires_at", m.ExpiresAt.Format(time.RFC3339)),
 	)
-	pe := domain.PageEpisode{
-		ManifestURL:  m.URL,
-		MediaID:      int(e.ID),
-		EpisodeTitle: e.Title,
-		Season:       season,
-		Episode:      episode,
-		Duration:     e.DurationSec,
-	}
-	// One studio per stream: the platform names the audio muxed into it.
-	// Several tracks are renditions of the playlist, which names them itself.
-	if len(m.Audios) == 1 {
-		pe.AudioName = m.Audios[0].Title
-		pe.AudioLanguage = m.Audios[0].Language
-	}
+	// The manifest says where the media is, whether it is a playlist or one
+	// file (PROGRESSIVE), and which studio is muxed into it; the title's
+	// episode list says which episode this is.
+	pe := m.PageEpisode()
+	pe.MediaID = int(e.ID)
+	pe.EpisodeTitle = e.Title
+	pe.Season, pe.Episode = season, episode
+	pe.Duration = e.DurationSec
 	return pe, nil
 }
 

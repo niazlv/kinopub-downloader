@@ -29,6 +29,9 @@ type fakePlatform struct {
 	audios []any
 	// queries, when set, records the query string of every manifest request.
 	queries *queryLog
+	// progressive serves PROGRESSIVE manifests (one MP4 behind the gateway)
+	// instead of HLS ones.
+	progressive bool
 }
 
 // queryLog collects manifest query strings; manifests are fetched in
@@ -83,11 +86,16 @@ func (f fakePlatform) serve(t *testing.T) *httptest.Server {
 		if audios == nil {
 			audios = []any{}
 		}
+		protocol, media, rends := "HLS", "/master.m3u8", []any{}
+		if f.progressive {
+			protocol, media = "PROGRESSIVE", "/file"
+			rends = []any{map[string]any{"height": 480, "codec": ""}}
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"v": v, "protocol": "HLS",
-			"url":       "https://media.example/stream/tkt_" + id + "/master.m3u8",
+			"v": v, "protocol": protocol,
+			"url":       "https://media.example/stream/tkt_" + id + media,
 			"expiresAt": time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
-			"audios":    audios, "subtitles": []any{}, "renditions": []any{},
+			"audios":    audios, "subtitles": []any{}, "renditions": rends,
 			"select": map[string]any{"audios": []any{}, "subtitles": []any{}},
 		})
 	})
@@ -254,5 +262,27 @@ func TestExtractAllSeasons_MovieMatchesSeasonOne(t *testing.T) {
 	}
 	if len(pl.Episodes) != 1 {
 		t.Fatalf("episodes = %+v", pl.Episodes)
+	}
+}
+
+// A source that serves one MP4 (PROGRESSIVE) yields an episode marked as a
+// file, with the gateway's file URL, the studio of its muxed audio and its
+// declared quality; the numbering still comes from the title's episode list.
+func TestExtractAllSeasons_ProgressiveManifestIsAFile(t *testing.T) {
+	srv := fakePlatform{progressive: true, audios: []any{
+		map[string]any{"id": "0", "language": "rus", "title": "AnimeVost"},
+	}}.serve(t)
+	pl, err := New(srv.Client(), nil, only(1, 2)).ExtractAllSeasons(context.Background(), srv.URL+"/#/title/201/s1e2")
+	if err != nil {
+		t.Fatalf("ExtractAllSeasons: %v", err)
+	}
+	want := domain.PageEpisode{
+		ManifestURL: "https://media.example/stream/tkt_12/file", MediaID: 12, EpisodeTitle: "Вторая",
+		Season: 1, Episode: 2, Duration: 1410,
+		AudioName: "AnimeVost", AudioLanguage: "rus",
+		Kind: domain.MediaProgressive, Quality: "480p",
+	}
+	if len(pl.Episodes) != 1 || pl.Episodes[0] != want {
+		t.Fatalf("episodes = %+v, want %+v", pl.Episodes, want)
 	}
 }
