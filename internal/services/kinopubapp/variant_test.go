@@ -15,8 +15,8 @@ func TestVariantForPackage(t *testing.T) {
 		wantPkg string
 		wantOK  bool
 	}{
-		{"", VariantKinoPub.Package, true},   // unrecorded → original client
-		{Package, Package, true},             // com.kinopub
+		{"", VariantKinoPub.Package, true}, // unrecorded → original client
+		{Package, Package, true},           // com.kinopub
 		{kinoWatchPackage, kinoWatchPackage, true},
 		{"org.someone.else", "", false},
 	}
