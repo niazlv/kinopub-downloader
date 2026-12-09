@@ -1,4 +1,5 @@
 // Copyright (C) 2026 niazlv <niazlv03@gmail.com>
+// Copyright (C) 2026 kleevitskiy <kleevitskiy@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package downloader
@@ -19,7 +20,7 @@ func TestBuildHLSMuxArgs_LabelsMuxedAudioFromSource(t *testing.T) {
 	hls.AudioTracks = nil
 	hls.SubtitleTracks = nil
 
-	got := joined(BuildHLSMuxArgs(job, hls, "/out/S01E01.mkv.tmp"))
+	got := joined(BuildHLSMuxArgs(job, hls, "/out/S01E01.mkv.tmp", nil))
 	for _, want := range []string{"-map 0:a?", "-metadata:s:a:0 title=AniLibria", "-metadata:s:a:0 language=rus"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q:\n%s", want, got)
@@ -29,7 +30,7 @@ func TestBuildHLSMuxArgs_LabelsMuxedAudioFromSource(t *testing.T) {
 	// Unknown language (original audio) — only the name; the segments'
 	// own tag is left alone rather than guessed.
 	job.Episode.MediaSources[0].AudioLanguage = ""
-	got = joined(BuildHLSMuxArgs(job, hls, "/out/S01E01.mkv.tmp"))
+	got = joined(BuildHLSMuxArgs(job, hls, "/out/S01E01.mkv.tmp", nil))
 	if strings.Contains(got, "language=") {
 		t.Errorf("language invented:\n%s", got)
 	}
@@ -43,7 +44,7 @@ func TestBuildHLSMuxArgs_RenditionsKeepPlaylistNames(t *testing.T) {
 	hls := hlsWithSubs()
 	hls.SubtitleTracks = nil
 
-	got := joined(BuildHLSMuxArgs(job, hls, "/out/S01E01.mkv.tmp"))
+	got := joined(BuildHLSMuxArgs(job, hls, "/out/S01E01.mkv.tmp", nil))
 	if !strings.Contains(got, "title=AniLibria") || strings.Contains(got, "Чужое") || strings.Contains(got, "language=jpn") {
 		t.Errorf("rendition label overwritten:\n%s", got)
 	}
@@ -54,7 +55,7 @@ func TestBuildHLSMuxArgs_NoLabelNoMuxedMetadata(t *testing.T) {
 	hls := hlsWithSubs()
 	hls.AudioTracks = nil
 	hls.SubtitleTracks = nil
-	if got := joined(BuildHLSMuxArgs(subsMuxJob(), hls, "/out/S01E01.mkv.tmp")); strings.Contains(got, "-metadata:s:a:0") {
+	if got := joined(BuildHLSMuxArgs(subsMuxJob(), hls, "/out/S01E01.mkv.tmp", nil)); strings.Contains(got, "-metadata:s:a:0") {
 		t.Errorf("unexpected audio metadata:\n%s", got)
 	}
 }

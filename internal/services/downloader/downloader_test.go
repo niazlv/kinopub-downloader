@@ -1,4 +1,5 @@
 // Copyright (C) 2026 niazlv <niazlv03@gmail.com>
+// Copyright (C) 2026 kleevitskiy <kleevitskiy@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package downloader
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -50,6 +52,52 @@ type progressUpdate struct {
 
 func (s *testProgressSink) TrackProgress(key domain.EpisodeKey, track domain.TrackRef, percent int) {
 	s.updates = append(s.updates, progressUpdate{key: key, track: track, percent: percent})
+}
+
+func TestDownloader_ExtraArgs(t *testing.T) {
+	for _, path := range []string{"HLS", "progressive"} {
+		t.Run(path, func(t *testing.T) {
+			for _, tc := range []struct {
+				name  string
+				extra []string
+			}{
+				{"no extras", nil},
+				{"disable subtitles", []string{"-sn"}},
+				{"multiple", []string{"-sn", "-c:v", "libx265", "-crf", "28"}},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					job := subsMuxJob()
+					job.OutPath = filepath.Join(t.TempDir(), "episode.mkv")
+					job.Media.Source = domain.MediaSource{Kind: domain.MediaProgressive, URL: "https://cdn.example.com/video.mp4"}
+					hls := hlsWithSubs()
+					var got []string
+					run := func(_ context.Context, _ string, args, _ []string, _ io.Writer) error {
+						got = slices.Clone(args)
+						return os.WriteFile(args[len(args)-1], []byte("muxed output"), 0600)
+					}
+					d := New(run, &testProxy{}, testLogger{}, WithExtraArgs(tc.extra), WithNoChunked(true))
+					var err error
+					var want []string
+					if path == "HLS" {
+						err = d.MuxHLS(context.Background(), job, hls)
+						want = BuildHLSMuxArgs(job, hls, job.OutPath+".tmp", tc.extra)
+					} else {
+						err = d.Download(context.Background(), job, nil)
+						want = BuildFFmpegArgs(job, nil, domain.RequestAuth{}, job.OutPath+".tmp", tc.extra)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !slices.Equal(got, want) {
+						t.Errorf("FFmpeg arguments:\n got: %q\nwant: %q", got, want)
+					}
+					if _, err := os.Stat(job.OutPath); err != nil {
+						t.Fatalf("final output: %v", err)
+					}
+				})
+			}
+		})
+	}
 }
 
 func TestDownloader_Download_Success(t *testing.T) {
