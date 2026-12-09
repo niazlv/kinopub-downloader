@@ -1,4 +1,5 @@
 // Copyright (C) 2026 niazlv <niazlv03@gmail.com>
+// Copyright (C) 2026 kleevitskiy <kleevitskiy@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package downloader
@@ -46,7 +47,7 @@ func argsAfter(args []string, flag string) string {
 func joined(args []string) string { return strings.Join(args, " ") }
 
 func TestBuildHLSMuxArgs_SubtitleInputsAndMaps(t *testing.T) {
-	args := BuildHLSMuxArgs(subsMuxJob(), hlsWithSubs(), "/out/S01E01.mkv.tmp")
+	args := BuildHLSMuxArgs(subsMuxJob(), hlsWithSubs(), "/out/S01E01.mkv.tmp", nil)
 	got := joined(args)
 
 	for _, path := range []string{"/tmp/subs_0.vtt", "/tmp/subs_1.vtt"} {
@@ -71,7 +72,7 @@ func TestBuildHLSMuxArgs_SubtitleInputsAndMaps(t *testing.T) {
 // overridden per container while video and audio stay copied.
 func TestBuildHLSMuxArgs_SubtitleCodecPerContainer(t *testing.T) {
 	t.Run("mkv uses srt", func(t *testing.T) {
-		args := BuildHLSMuxArgs(subsMuxJob(), hlsWithSubs(), "/out/S01E01.mkv.tmp")
+		args := BuildHLSMuxArgs(subsMuxJob(), hlsWithSubs(), "/out/S01E01.mkv.tmp", nil)
 		if got := argsAfter(args, "-c:s"); got != "srt" {
 			t.Errorf("want srt, got %q", got)
 		}
@@ -80,14 +81,14 @@ func TestBuildHLSMuxArgs_SubtitleCodecPerContainer(t *testing.T) {
 	t.Run("mp4 uses mov_text", func(t *testing.T) {
 		job := subsMuxJob()
 		job.OutPath = "/out/S01E01.mp4"
-		args := BuildHLSMuxArgs(job, hlsWithSubs(), "/out/S01E01.mp4.tmp")
+		args := BuildHLSMuxArgs(job, hlsWithSubs(), "/out/S01E01.mp4.tmp", nil)
 		if got := argsAfter(args, "-c:s"); got != "mov_text" {
 			t.Errorf("want mov_text, got %q", got)
 		}
 	})
 
 	t.Run("streams are still copied", func(t *testing.T) {
-		args := BuildHLSMuxArgs(subsMuxJob(), hlsWithSubs(), "/out/S01E01.mkv.tmp")
+		args := BuildHLSMuxArgs(subsMuxJob(), hlsWithSubs(), "/out/S01E01.mkv.tmp", nil)
 		if !strings.Contains(joined(args), "-c copy") {
 			t.Errorf("stream copy lost:\n%s", joined(args))
 		}
@@ -95,7 +96,7 @@ func TestBuildHLSMuxArgs_SubtitleCodecPerContainer(t *testing.T) {
 }
 
 func TestBuildHLSMuxArgs_SubtitleMetadata(t *testing.T) {
-	args := BuildHLSMuxArgs(subsMuxJob(), hlsWithSubs(), "/out/S01E01.mkv.tmp")
+	args := BuildHLSMuxArgs(subsMuxJob(), hlsWithSubs(), "/out/S01E01.mkv.tmp", nil)
 	got := joined(args)
 
 	if !strings.Contains(got, "-metadata:s:s:0 title=Русские полные") {
@@ -116,7 +117,7 @@ func TestBuildHLSMuxArgs_SubtitleLabelsDeduplicated(t *testing.T) {
 		{Path: "/tmp/subs_0.vtt", Name: "Русские", Language: "rus"},
 		{Path: "/tmp/subs_1.vtt", Name: "Русские", Language: "rus"},
 	}
-	args := BuildHLSMuxArgs(subsMuxJob(), hls, "/out/S01E01.mkv.tmp")
+	args := BuildHLSMuxArgs(subsMuxJob(), hls, "/out/S01E01.mkv.tmp", nil)
 
 	first := argsAfter(args, "-metadata:s:s:0")
 	var second string
@@ -136,7 +137,7 @@ func TestBuildHLSMuxArgs_SubtitleLabelsDeduplicated(t *testing.T) {
 func TestBuildHLSMuxArgs_NoSubtitlesIsUnchanged(t *testing.T) {
 	hls := hlsWithSubs()
 	hls.SubtitleTracks = nil
-	got := joined(BuildHLSMuxArgs(subsMuxJob(), hls, "/out/S01E01.mkv.tmp"))
+	got := joined(BuildHLSMuxArgs(subsMuxJob(), hls, "/out/S01E01.mkv.tmp", nil))
 
 	if strings.Contains(got, "-c:s") {
 		t.Errorf("unexpected subtitle codec flag:\n%s", got)
@@ -150,7 +151,7 @@ func TestBuildHLSMuxArgs_NoSubtitlesIsUnchanged(t *testing.T) {
 func TestBuildHLSMuxArgs_SubtitleIndexWithoutAudio(t *testing.T) {
 	hls := hlsWithSubs()
 	hls.AudioTracks = nil
-	got := joined(BuildHLSMuxArgs(subsMuxJob(), hls, "/out/S01E01.mkv.tmp"))
+	got := joined(BuildHLSMuxArgs(subsMuxJob(), hls, "/out/S01E01.mkv.tmp", nil))
 
 	if !strings.Contains(got, "-map 1:s:0") || !strings.Contains(got, "-map 2:s:0") {
 		t.Errorf("subtitle inputs not reindexed after dropping audio:\n%s", got)

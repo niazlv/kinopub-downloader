@@ -1,4 +1,5 @@
 // Copyright (C) 2026 niazlv <niazlv03@gmail.com>
+// Copyright (C) 2026 kleevitskiy <kleevitskiy@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package downloader
@@ -449,7 +450,7 @@ func muxedAudioLabel(job domain.Job) (name, lang string) {
 //	-map 0:v -map 1:a -map 2:a ...
 //	-c copy
 //	-metadata:s:a:N title=... language=...
-func BuildHLSMuxArgs(job domain.Job, hls *domain.HLSDownloadResult, tempPath string) []string {
+func BuildHLSMuxArgs(job domain.Job, hls *domain.HLSDownloadResult, tempPath string, extraArgs []string) []string {
 	var args []string
 
 	args = append(args, "-y")
@@ -553,6 +554,12 @@ func BuildHLSMuxArgs(job domain.Job, hls *domain.HLSDownloadResult, tempPath str
 	outFormat := outputFormat(tempPath)
 
 	args = appendContainerMetadata(args, job, outFormat)
+
+	// Match BuildFFmpegArgs: user options follow the defaults so they can
+	// override codecs and metadata, but precede the format and output path.
+	if len(extraArgs) > 0 {
+		args = append(args, extraArgs...)
+	}
 
 	args = append(args, "-f", outFormat)
 	args = append(args, tempPath)

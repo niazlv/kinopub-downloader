@@ -1,6 +1,7 @@
 .kiro
 
 # Built binaries
+/dist/
 /kinopub
 /kinopub-darwin-arm64
 /kinopub-darwin-amd64
