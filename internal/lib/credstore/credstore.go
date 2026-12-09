@@ -1,4 +1,5 @@
 // Copyright (C) 2026 niazlv <niazlv03@gmail.com>
+// Copyright (C) 2026 kleevitskiy <kleevitskiy@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package credstore provides encrypted storage for authentication credentials.
@@ -12,6 +13,8 @@
 //   - macOS: uses the hardware UUID from IOPlatformExpertDevice (unique per Mac,
 //     survives OS reinstalls, not exposed to other machines).
 //   - Linux: uses /etc/machine-id (systemd machine identifier, unique per install).
+//   - Windows: uses the SMBIOS Type 1 hardware UUID via GetSystemFirmwareTable,
+//     preserving the uppercase UUID text previously returned by WMIC.
 //   - Termux/Android: uses $PREFIX/etc/machine-id or falls back to
 //     /proc/sys/kernel/random/boot_id combined with the Android ID.
 //
@@ -356,6 +359,9 @@ func Load() (Credentials, error) {
 
 	seed, err := machineSeed()
 	if err != nil {
+		if creds, ok := legacySMBIOSCredentials(err, ciphertext); ok {
+			return creds, nil
+		}
 		return Credentials{}, fmt.Errorf("machine seed: %w", err)
 	}
 
