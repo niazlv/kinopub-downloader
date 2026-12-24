@@ -803,8 +803,15 @@ Credentials шифруются AES-256-GCM с ключом, производны
 | Платформа | Источник ключа |
 |-----------|---------------|
 | macOS | IOPlatformUUID (аппаратный UUID Mac) |
+| Windows | UUID платы из SMBIOS (`GetSystemFirmwareTable`), без него — `MachineGuid` из реестра |
 | Linux | `/etc/machine-id` (systemd) |
 | Termux | `$PREFIX/etc/machine-id` или `/proc/sys/kernel/random/boot_id` |
+
+На Windows не нужны ни WMIC (в Windows 11 25H2 его больше нет), ни PowerShell, ни
+права администратора. Хранилища, созданные прежними версиями через WMIC,
+открываются без повторного входа. Если прошивка не сообщает UUID (бывает на
+дешёвых платах и в виртуальных машинах), ключ строится от `MachineGuid` —
+идентификатора, который Windows создаёт при установке.
 
 Это означает:
 - Файл `~/.config/kinopub/credentials.enc` бесполезен на другой машине
