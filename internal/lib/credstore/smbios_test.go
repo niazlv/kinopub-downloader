@@ -1,4 +1,5 @@
 // Copyright (C) 2026 kleevitskiy <kleevitskiy@gmail.com>
+// Copyright (C) 2026 niazlv <niazlv03@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package credstore
@@ -75,6 +76,11 @@ func TestSMBIOSUUIDStructureTraversal(t *testing.T) {
 		{"extended formatted area", rawSMBIOS(3, 0, extended)},
 		{"end marker and padding", rawSMBIOS(3, 0, info, []byte{127, 4, 0, 0, 0, 0, 0xff})},
 		{"bytes outside declared length", append(rawSMBIOS(3, 0, info), 0xff)},
+		// Defects after the UUID must not cost the user their login.
+		{"unterminated system info", rawSMBIOS(3, 0, info[:27])},
+		{"malformed end marker", rawSMBIOS(3, 0, info, []byte{127, 4, 0, 0, 0})},
+		{"truncated record after UUID", rawSMBIOS(3, 0, info, []byte{0})},
+		{"second system info ignored", rawSMBIOS(3, 0, info, systemInfo(bytes.Repeat([]byte{0x42}, 16)))},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -124,14 +130,10 @@ func TestSMBIOSUUIDRejectsInvalidTables(t *testing.T) {
 		{"zero record length", rawSMBIOS(3, 0, []byte{0, 0, 0, 0, 0, 0}), "structure length"},
 		{"short record length", rawSMBIOS(3, 0, []byte{0, 3, 0, 0, 0, 0}), "structure length"},
 		{"oversized record length", rawSMBIOS(3, 0, []byte{0, 255, 0, 0, 0, 0}), "structure length"},
-		{"no string terminator", rawSMBIOS(3, 0, info[:27]), "unterminated"},
-		{"single NUL", rawSMBIOS(3, 0, info[:28]), "unterminated"},
-		{"unterminated strings", rawSMBIOS(3, 0, append(bytes.Clone(info[:27]), 'a', 0, 'b', 0)), "unterminated"},
-		{"malformed end marker", rawSMBIOS(3, 0, info, []byte{127, 4, 0, 0, 0}), "unterminated"},
-		{"truncated record after UUID", rawSMBIOS(3, 0, info, []byte{0}), "structure header"},
-		{"duplicate system info", rawSMBIOS(3, 0, info, info), "multiple"},
+		{"no string terminator", rawSMBIOS(3, 0, []byte{0, 4, 0, 0}), "unterminated"},
+		{"single NUL", rawSMBIOS(3, 0, []byte{0, 4, 0, 0, 0}), "unterminated"},
+		{"unterminated strings", rawSMBIOS(3, 0, []byte{0, 4, 0, 0, 'a', 0, 'b', 0}), "unterminated"},
 		{"UUID absent in old record", rawSMBIOS(2, 1, []byte{1, 8, 0, 0, 0, 0, 0, 0, 0, 0}), "no complete UUID"},
-		{"truncated old system info", rawSMBIOS(2, 0, []byte{1, 4, 0, 0, 0, 0}), "truncated"},
 		{"truncated UUID field", rawSMBIOS(3, 0, shortUUID), "no complete UUID"},
 		{"all zero", rawSMBIOS(3, 0, systemInfo(make([]byte, 16))), "not present"},
 		{"all FF", rawSMBIOS(3, 0, systemInfo(bytes.Repeat([]byte{0xff}, 16))), "not present"},
@@ -172,14 +174,14 @@ func TestSMBIOSUUIDDecryptsWMICCredentials(t *testing.T) {
 	}
 }
 
-func TestLegacySMBIOSCredentials(t *testing.T) {
+func TestLegacySMBIOSSeedsOpenPlaceholderStores(t *testing.T) {
 	// Fixed WMIC-era blobs with the same payload and nonce as the valid-UUID
 	// fixture above, keyed on the all-zero and all-FF UUID strings respectively.
 	fixtures := []string{
 		"000102030405060708090a0b0deaa5918f0feb33d6102a56b0c3a3b6731459ce2b3c44439eb4fabd81e11d6d752a1e6c1b1f3e47b942ac13fb6ff49fa89ed0cab2ec38a456fc47830e6e40c64c8388",
 		"000102030405060708090a0b4ce32424cf0d5044dd97cbbe822f865d4491680777b72157aa12975306bf5270617584fe794c5816ad9d5812c8e099b7ea8f36930dc3a7a687c6362e950301b3b0f59b",
 	}
-	for _, fixture := range fixtures {
+	for i, fixture := range fixtures {
 		blob, err := hex.DecodeString(fixture)
 		if err != nil {
 			t.Fatal(err)
@@ -190,29 +192,31 @@ func TestLegacySMBIOSCredentials(t *testing.T) {
 			rawSMBIOS(3, 0, systemInfo(make([]byte, 16))),
 			rawSMBIOS(3, 0, systemInfo(bytes.Repeat([]byte{0xff}, 16))),
 		} {
+			// The shared placeholder may open an old store, never key a new one.
 			seed, seedErr := smbiosUUID(raw)
 			if seed != nil || !errors.Is(seedErr, errSMBIOSUUIDUnavailable) {
-				t.Fatalf("missing UUID must remain unusable for Save: %q, %v", seed, seedErr)
+				t.Fatalf("placeholder used as the primary seed: %q, %v", seed, seedErr)
 			}
-			creds, ok := legacySMBIOSCredentials(fmt.Errorf("wrapped: %w", seedErr), blob)
-			if !ok || creds.Cookie != "legacy-cookie" || creds.UserAgent != "legacy-UA" {
-				t.Fatalf("legacy recovery = %+v, %v", creds, ok)
+			seeds := legacySMBIOSSeeds(raw)
+			if len(seeds) != 2 {
+				t.Fatalf("legacy seeds = %q, want both placeholders", seeds)
 			}
-		}
-		_, malformed := smbiosUUID(rawSMBIOS(3, 0, []byte{1, 255, 0, 0, 0, 0}))
-		_, malformedOld := smbiosUUID(rawSMBIOS(2, 0, []byte{1, 255, 0, 0, 0, 0}))
-		for _, seedErr := range []error{nil, errors.New("Windows API failed"), malformed, malformedOld} {
-			if _, ok := legacySMBIOSCredentials(seedErr, blob); ok {
-				t.Fatalf("recovered credentials for unrelated error: %v", seedErr)
+			creds, err := decryptWith(seeds[i], blob)
+			if err != nil || creds.Cookie != "legacy-cookie" || creds.UserAgent != "legacy-UA" {
+				t.Fatalf("legacy store = %+v, %v", creds, err)
 			}
-		}
-		blob[len(blob)-1] ^= 1
-		if _, ok := legacySMBIOSCredentials(errSMBIOSUUIDUnavailable, blob); ok {
-			t.Fatal("accepted unauthenticated legacy ciphertext")
 		}
 	}
-	if _, ok := legacySMBIOSCredentials(errSMBIOSUUIDUnavailable, []byte("corrupt")); ok {
-		t.Fatal("accepted corrupt legacy ciphertext")
+}
+
+func TestLegacySMBIOSSeedsTableOrder(t *testing.T) {
+	got := legacySMBIOSSeeds(rawSMBIOS(3, 0, systemInfo(testSMBIOSUUID)))
+	if len(got) != 1 || string(got[0]) != "33221100-5544-7766-8899-AABBCCDDEEFF" {
+		t.Fatalf("legacy seeds = %q, want the UUID in table order only", got)
+	}
+	// A corrupt table must not unlock the placeholders every machine shares.
+	if got := legacySMBIOSSeeds(rawSMBIOS(3, 0, []byte{1, 255, 0, 0, 0, 0})); got != nil {
+		t.Fatalf("legacy seeds from a corrupt table: %q", got)
 	}
 }
 

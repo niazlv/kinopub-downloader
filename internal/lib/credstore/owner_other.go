@@ -10,3 +10,7 @@ import "os"
 // storeHome returns the home directory holding the credential store. Off Linux
 // there is no root-reads-another-app's-data flow, so $HOME is always right.
 func storeHome() (string, error) { return os.UserHomeDir() }
+
+// chownToStoreOwner is a no-op off Linux: neither platform has the
+// root-writes-another-user's-store problem that Termux's `su` creates.
+func chownToStoreOwner(string) {}

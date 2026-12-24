@@ -8,20 +8,75 @@ package credstore
 
 import (
 	"fmt"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 var getSystemFirmwareTable = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetSystemFirmwareTable")
 
 // machineSeed keeps the UUID text used by WMIC so existing stores keep their key.
+//
+// Some boards and virtual machines ship no UUID, or a table too broken to read
+// one from. WMIC reported a placeholder shared by every such machine; refusing
+// to save there would make `login` impossible, so MachineGuid stands in.
 func machineSeed() ([]byte, error) {
+	seed, err := firmwareSeed()
+	if err == nil {
+		return seed, nil
+	}
+	guid, guidErr := machineGUID()
+	if guidErr != nil {
+		return nil, fmt.Errorf("%w; %w", err, guidErr)
+	}
+	return guid, nil
+}
+
+func firmwareSeed() ([]byte, error) {
 	raw, err := readSMBIOS()
 	if err != nil {
 		return nil, err
 	}
 	return smbiosUUID(raw)
+}
+
+// machineGUID reads the identifier Windows generates at install time. It is
+// readable without administrator rights and, like /etc/machine-id on Linux,
+// survives everything short of a reinstall.
+func machineGUID() ([]byte, error) {
+	// WOW64_64KEY: a 32-bit build would otherwise look in the redirected view,
+	// where the value does not exist.
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Cryptography`,
+		registry.QUERY_VALUE|registry.WOW64_64KEY)
+	if err != nil {
+		return nil, fmt.Errorf("open MachineGuid key: %w", err)
+	}
+	defer key.Close()
+	guid, _, err := key.GetStringValue("MachineGuid")
+	if err != nil {
+		return nil, fmt.Errorf("read MachineGuid: %w", err)
+	}
+	if guid = strings.TrimSpace(guid); guid == "" {
+		return nil, fmt.Errorf("MachineGuid is empty")
+	}
+	return []byte(guid), nil
+}
+
+// legacySeeds returns the other texts WMIC may have produced on this machine,
+// and MachineGuid for a store written while the firmware gave no UUID (a BIOS
+// update can add one). Load tries them only when the primary seed fails, then
+// re-encrypts the store.
+func legacySeeds() [][]byte {
+	var seeds [][]byte
+	if raw, err := readSMBIOS(); err == nil {
+		seeds = legacySMBIOSSeeds(raw)
+	}
+	if guid, err := machineGUID(); err == nil {
+		seeds = append(seeds, guid)
+	}
+	return seeds
 }
 
 func readSMBIOS() ([]byte, error) {

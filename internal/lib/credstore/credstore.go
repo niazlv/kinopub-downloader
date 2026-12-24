@@ -14,7 +14,8 @@
 //     survives OS reinstalls, not exposed to other machines).
 //   - Linux: uses /etc/machine-id (systemd machine identifier, unique per install).
 //   - Windows: uses the SMBIOS Type 1 hardware UUID via GetSystemFirmwareTable,
-//     preserving the uppercase UUID text previously returned by WMIC.
+//     preserving the uppercase UUID text previously returned by WMIC. Firmware
+//     without one falls back to the MachineGuid Windows generates at install.
 //   - Termux/Android: uses $PREFIX/etc/machine-id or falls back to
 //     /proc/sys/kernel/random/boot_id combined with the Android ID.
 //
@@ -359,9 +360,6 @@ func Load() (Credentials, error) {
 
 	seed, err := machineSeed()
 	if err != nil {
-		if creds, ok := legacySMBIOSCredentials(err, ciphertext); ok {
-			return creds, nil
-		}
 		return Credentials{}, fmt.Errorf("machine seed: %w", err)
 	}
 
