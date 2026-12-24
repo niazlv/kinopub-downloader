@@ -1,4 +1,5 @@
 // Copyright (C) 2026 niazlv <niazlv03@gmail.com>
+// Copyright (C) 2026 kleevitskiy <kleevitskiy@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package downloader implements domain.Downloader — it orchestrates ffmpeg
@@ -274,7 +275,7 @@ func (d *Downloader) MuxHLS(ctx context.Context, job domain.Job, hls *domain.HLS
 	)
 
 	tempPath := job.OutPath + ".tmp"
-	args := BuildHLSMuxArgs(job, hls, tempPath)
+	args := BuildHLSMuxArgs(job, hls, tempPath, d.extraArgs)
 
 	runErr := d.run(ctx, d.ffmpegPath, args, nil, nil)
 	if runErr != nil {

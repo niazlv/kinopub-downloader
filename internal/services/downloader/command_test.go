@@ -1,14 +1,100 @@
 // Copyright (C) 2026 niazlv <niazlv03@gmail.com>
+// Copyright (C) 2026 kleevitskiy <kleevitskiy@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package downloader
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/niazlv/kinopub-downloader/internal/domain"
 )
+
+func TestMuxArgs_ExtraArgs(t *testing.T) {
+	job := domain.Job{
+		Episode: domain.Episode{
+			Key:   domain.EpisodeKey{Season: 1, Episode: 1},
+			Title: "Episode",
+		},
+		SeriesTitle: "Series",
+		Media: domain.ResolvedMedia{
+			Source:    domain.MediaSource{Kind: domain.MediaProgressive, URL: "https://cdn.example.com/video.mp4"},
+			Audio:     []domain.AudioTrack{{Language: "ru", Studio: "Dub"}},
+			Subtitles: []domain.SubtitleTrack{{Language: "en", Source: "English"}},
+		},
+	}
+	hls := &domain.HLSDownloadResult{
+		VideoPath:      "video.ts",
+		AudioTracks:    []domain.HLSAudioTrack{{Path: "audio.ts", Name: "Dub", Language: "ru"}},
+		SubtitleTracks: []domain.HLSSubtitleTrack{{Path: "subs.vtt", Name: "English", Language: "en"}},
+	}
+	cases := []struct {
+		name  string
+		extra []string
+	}{
+		{"nil", nil},
+		{"empty", []string{}},
+		{"disable subtitles", []string{"-sn"}},
+		{"multiple and overrides", []string{"-c:v", "libx265", "-crf", "28", "-c:s", "ass", "-metadata", "title=Custom title"}},
+	}
+	for _, ext := range []string{"mkv", "mp4"} {
+		t.Run(ext, func(t *testing.T) {
+			tempPath := "episode." + ext + ".tmp"
+			format, subCodec := "matroska", "srt"
+			if ext == "mp4" {
+				format, subCodec = "mp4", "mov_text"
+			}
+			for _, path := range []string{"HLS", "progressive"} {
+				t.Run(path, func(t *testing.T) {
+					var base []string
+					if path == "HLS" {
+						base = []string{
+							"-y", "-i", "video.ts", "-i", "audio.ts", "-i", "subs.vtt",
+							"-map", "0:v:0", "-map", "1:a:0", "-map", "2:s:0",
+							"-c", "copy", "-c:s", subCodec,
+						}
+					} else {
+						base = []string{
+							"-y", "-i", job.Media.Source.URL,
+							"-map", "0:v", "-map", "0:a:0", "-map", "0:s:0", "-c", "copy",
+						}
+					}
+					base = append(base,
+						"-metadata:s:a:0", "title=Dub", "-metadata:s:a:0", "language=rus",
+						"-metadata:s:s:0", "title=English", "-metadata:s:s:0", "language=eng",
+					)
+					if path == "progressive" {
+						base = append(base, "-progress", "pipe:1")
+					}
+					base = append(base,
+						"-metadata", "title=Episode", "-metadata", "SHOW=Series",
+						"-metadata", "episode_sort=1", "-metadata", "season_number=1",
+						"-metadata", "episode_id=S01E01",
+					)
+					for _, tc := range cases {
+						t.Run(tc.name, func(t *testing.T) {
+							var got []string
+							if path == "HLS" {
+								got = BuildHLSMuxArgs(job, hls, tempPath, tc.extra)
+							} else {
+								got = BuildFFmpegArgs(job, nil, domain.RequestAuth{}, tempPath, tc.extra)
+							}
+							// Exact ordering keeps -sn output-scoped and lets user
+							// codecs/metadata override defaults, just before -f.
+							want := append(slices.Clone(base), tc.extra...)
+							want = append(want, "-f", format, tempPath)
+							if !slices.Equal(got, want) {
+								t.Errorf("arguments:\n got: %q\nwant: %q", got, want)
+							}
+						})
+					}
+				})
+			}
+		})
+	}
+}
 
 func TestToISO6392(t *testing.T) {
 	tests := []struct {
